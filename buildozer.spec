@@ -39,6 +39,13 @@ android.sdk_path =
 android.ndk_path =
 android.accept_sdk_license = True
 
+# Buildozer 1.6 turns the test version 38.0.0-rc1 into 38.0.0rc1.
+# sdkmanager cannot find that name. So the build stops.
+# sdkmanager is the Android tool manager. rc1 means a test version.
+# The GitHub workflow installs stable build-tools 35.0.0 first.
+# skip_update stops Buildozer from upgrading to the broken test version.
+android.skip_update = True
+
 # Build a debug APK for your own phone (not for a store).
 # release.mode = debug
 

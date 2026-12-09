@@ -39,6 +39,13 @@ jobs:
           pip install --upgrade pip
           pip install buildozer==1.6.0 cython==0.29.33
 
+      - name: Install stable Android build tools 35.0.0
+        shell: bash
+        run: |
+          SDK_DIR="$HOME/.buildozer/android/platform/android-sdk"
+          mkdir -p "$SDK_DIR"
+          yes | "$SDK_DIR/tools/bin/sdkmanager" --sdk_root="$SDK_DIR" "platforms;android-36" "build-tools;35.0.0" "platform-tools"
+
       - name: Build debug APK (keep the full log)
         shell: bash
         run: |
