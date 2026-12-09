@@ -24,11 +24,17 @@ fullscreen = 0
 # No permissions are needed. Tasks stay in the app's own folder.
 android.permissions =
 
-# API 33 and NDK 25c are a tested pair for Kivy 2.3.1 / Buildozer 1.6.
-android.api = 33
-android.minapi = 21
-android.ndk_version = 25c
-android.arch = arm64-v8a, armeabi-v7a
+# Use the finished v2026.05.09 release of python-for-android.
+# Do not use master. Master needs build-tools 38.0.0rc1. That file does not exist yet.
+# Build-tools means the Android build tools.
+p4a.branch = v2026.05.09
+
+# API 36, NDK 28c and min API 24 are the defaults for this release.
+# API means the Android version level. NDK is the Android code kit.
+android.api = 36
+android.minapi = 24
+android.ndk = 28c
+android.archs = arm64-v8a, armeabi-v7a
 android.sdk_path =
 android.ndk_path =
 android.accept_sdk_license = True

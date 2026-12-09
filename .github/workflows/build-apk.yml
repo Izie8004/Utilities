@@ -11,6 +11,8 @@ jobs:
     env:
       # Do not stop to ask questions. Answer licence prompts ourselves.
       PYTHONFORANDROID_PREREQUISITES_INSTALL_INTERACTIVE: "0"
+      # Allow the placeholder domain org.example for this debug build.
+      BUILDOZER_ALLOW_ORG_TEST_DOMAIN: "1"
     steps:
       - uses: actions/checkout@v4
 
@@ -35,13 +37,13 @@ jobs:
             autoconf libtool pkg-config cmake libltdl-dev \
             libtinfo5 libncurses5
           pip install --upgrade pip
-          pip install buildozer cython==0.29.33
+          pip install buildozer==1.6.0 cython==0.29.33
 
       - name: Build debug APK (keep the full log)
         shell: bash
         run: |
           set -o pipefail
-          yes | buildozer -v android debug 2>&1 | tee build.log
+          buildozer -v android debug 2>&1 | tee build.log
 
       - name: Save the APK
         uses: actions/upload-artifact@v4
