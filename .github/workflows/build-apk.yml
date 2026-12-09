@@ -43,14 +43,17 @@ jobs:
         shell: bash
         run: |
           SDK_DIR="$HOME/.buildozer/android/platform/android-sdk"
-          mkdir -p "$SDK_DIR"
-          yes | "$SDK_DIR/tools/bin/sdkmanager" --sdk_root="$SDK_DIR" "platforms;android-36" "build-tools;35.0.0" "platform-tools"
+          mkdir -p "$SDK_DIR/cmdline-tools/latest"
+          curl -fsSL -o /tmp/cmdline-tools.zip https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
+          unzip -q /tmp/cmdline-tools.zip -d /tmp/cmdline-tools-extract
+          cp -r /tmp/cmdline-tools-extract/cmdline-tools/* "$SDK_DIR/cmdline-tools/latest/"
+          yes | "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_DIR" "platforms;android-36" "build-tools;35.0.0" "platform-tools" 2>&1 | tee sdk-install.log
 
       - name: Build debug APK (keep the full log)
         shell: bash
         run: |
           set -o pipefail
-          buildozer -v android debug 2>&1 | tee build.log
+          buildozer -v android debug 2>&1 | tee -a build.log
 
       - name: Save the APK
         uses: actions/upload-artifact@v4
@@ -63,4 +66,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: build-log
-          path: build.log
+          path: |
+            build.log
+            sdk-install.log
+          if-no-files-found: warn
