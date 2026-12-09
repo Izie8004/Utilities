@@ -1,0 +1,18 @@
+# Python
+__pycache__/
+*.pyc
+
+# Kivy / Buildozer
+.buildozer/
+bin/
+*.apk
+
+# Local app data — real tasks stay on your device, not in Git
+tasks.json
+todos.json
+
+# Editor and OS files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
