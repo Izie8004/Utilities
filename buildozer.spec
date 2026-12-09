@@ -22,10 +22,13 @@ orientation = portrait
 fullscreen = 0
 
 # No permissions are needed. Tasks stay in the app's own folder.
-android.permissions = INTERNET
+android.permissions =
 
-android.api = 34
-android.ndk_version = 25b
+# API 33 and NDK 25c are a tested pair for Kivy 2.3.1 / Buildozer 1.6.
+android.api = 33
+android.minapi = 21
+android.ndk_version = 25c
+android.arch = arm64-v8a, armeabi-v7a
 android.sdk_path =
 android.ndk_path =
 android.accept_sdk_license = True

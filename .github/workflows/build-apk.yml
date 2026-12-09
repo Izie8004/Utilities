@@ -1,20 +1,29 @@
 name: Build Android APK
 
-# Run by hand from the GitHub web page (Actions tab > Run workflow),
-# or on every push if you turn the push trigger on.
+# Run by hand from the GitHub web page (Actions tab > Run workflow).
 on:
   workflow_dispatch:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    # Pin Ubuntu 22.04. Buildozer broke on Ubuntu 24.04 in 2025/2026.
+    runs-on: ubuntu-22.04
+    env:
+      # Do not stop to ask questions. Answer licence prompts ourselves.
+      PYTHONFORANDROID_PREREQUISITES_INSTALL_INTERACTIVE: "0"
     steps:
       - uses: actions/checkout@v4
 
-      - name: Set up Python
+      - name: Set up Python 3.11
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
 
       - name: Install build tools
         run: |
@@ -22,14 +31,27 @@ jobs:
           sudo apt-get install -y make build-essential libsqlite3-dev \
             sqlite3 bzip2 libbz2-dev zlib1g-dev libssl-dev openssl \
             libgdbm-dev libgdbm-compat-dev liblzma-dev libreadline-dev \
-            libncursesw5-dev libffi-dev uuid-dev git unzip
-          sudo pip install buildozer cython==0.29.33
+            libncursesw5-dev libffi-dev uuid-dev git unzip \
+            autoconf libtool pkg-config cmake libltdl-dev \
+            libtinfo5 libncurses5
+          pip install --upgrade pip
+          pip install buildozer cython==0.29.33
 
-      - name: Build debug APK
-        run: yes | buildozer android debug
+      - name: Build debug APK (keep the full log)
+        shell: bash
+        run: |
+          set -o pipefail
+          yes | buildozer -v android debug 2>&1 | tee build.log
 
       - name: Save the APK
         uses: actions/upload-artifact@v4
         with:
           name: todo-list-apk
           path: bin/*.apk
+
+      - name: Save the build log (only when the build fails)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: build.log
