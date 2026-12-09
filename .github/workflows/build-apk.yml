@@ -59,6 +59,13 @@ jobs:
           test -d "$SDK_DIR/platforms/android-36"
           test -d "$SDK_DIR/build-tools/35.0.0"
           test -d "$SDK_DIR/platform-tools"
+          # Buildozer 1.6 looks only at the old path tools/bin/sdkmanager.
+          # The new tool is at cmdline-tools/latest/bin/sdkmanager.
+          # Link the old path to the new tool so Buildozer finds it.
+          mkdir -p "$SDK_DIR/tools/bin"
+          ln -sf ../../cmdline-tools/latest/bin/sdkmanager "$SDK_DIR/tools/bin/sdkmanager"
+          test -f "$SDK_DIR/tools/bin/sdkmanager"
+          ls -l "$SDK_DIR/tools/bin/"
 
       - name: Build debug APK (keep the full log)
         shell: bash
