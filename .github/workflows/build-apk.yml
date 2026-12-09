@@ -47,7 +47,18 @@ jobs:
           curl -fsSL -o /tmp/cmdline-tools.zip https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
           unzip -q /tmp/cmdline-tools.zip -d /tmp/cmdline-tools-extract
           cp -r /tmp/cmdline-tools-extract/cmdline-tools/* "$SDK_DIR/cmdline-tools/latest/"
-          yes | "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_DIR" "platforms;android-36" "build-tools;35.0.0" "platform-tools" 2>&1 | tee sdk-install.log
+          SDKMANAGER="$SDK_DIR/cmdline-tools/latest/bin/sdkmanager"
+          # Accept all licences first. The yes tool can break the pipe.
+          # So ignore its failure here. The install step checks the folders.
+          yes | "$SDKMANAGER" --sdk_root="$SDK_DIR" --licenses > sdk-licenses.log 2>&1 || true
+          cat sdk-licenses.log
+          "$SDKMANAGER" --sdk_root="$SDK_DIR" "platforms;android-36" < /dev/null > sdk-install.log 2>&1
+          "$SDKMANAGER" --sdk_root="$SDK_DIR" "build-tools;35.0.0" < /dev/null >> sdk-install.log 2>&1
+          "$SDKMANAGER" --sdk_root="$SDK_DIR" "platform-tools" < /dev/null >> sdk-install.log 2>&1
+          cat sdk-install.log
+          test -d "$SDK_DIR/platforms/android-36"
+          test -d "$SDK_DIR/build-tools/35.0.0"
+          test -d "$SDK_DIR/platform-tools"
 
       - name: Build debug APK (keep the full log)
         shell: bash
@@ -69,4 +80,5 @@ jobs:
           path: |
             build.log
             sdk-install.log
+            sdk-licenses.log
           if-no-files-found: warn
