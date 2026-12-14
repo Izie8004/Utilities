@@ -24,10 +24,10 @@ fullscreen = 0
 # No permissions are needed. Tasks stay in the app's own folder.
 android.permissions =
 
-# Use the finished v2026.05.09 release of python-for-android.
-# Do not use master. Master needs build-tools 38.0.0rc1. That file does not exist yet.
-# Build-tools means the Android build tools.
-p4a.branch = v2026.05.09
+# Use python-for-android's develop branch. The v2026.05.09 release creates a
+# host-side pip venv that rejects Android wheels such as charset-normalizer.
+# The fix was merged in python-for-android PR #3366.
+p4a.branch = develop
 
 # API 36, NDK 28c and min API 24 are the defaults for this release.
 # API means the Android version level. NDK is the Android code kit.
