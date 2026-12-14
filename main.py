@@ -18,6 +18,10 @@ is in the app's own folder (user_data_dir). On a computer it is
 todos.json next to this script. All task rules live in
 todo_logic.py; this file is only the screen.
 
+Screens: the first screen shows every list as a card. Tap a card to
+open that list. The round + button at the bottom right asks for a new
+list name.
+
 Look and feel: soft light background, white rounded cards, one
 indigo accent colour. All colours are in the THEME block below.
 """
@@ -33,12 +37,14 @@ from kivy.properties import ListProperty, NumericProperty
 from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.button import Button
 from kivy.uix.checkbox import CheckBox
+from kivy.uix.floatlayout import FloatLayout
 from kivy.uix.gridlayout import GridLayout
 from kivy.uix.label import Label
 from kivy.uix.popup import Popup
 from kivy.uix.scrollview import ScrollView
 from kivy.uix.spinner import Spinner
 from kivy.uix.textinput import TextInput
+from kivy.uix.widget import Widget
 from kivy.utils import escape_markup
 
 from todo_logic import TodoLists
@@ -182,6 +188,13 @@ class RoundedInput(TextInput):
         kwargs.setdefault("selection_color", (0.294, 0.259, 0.898, 0.3))
         kwargs.setdefault("padding", [dp(14), dp(14), dp(14), dp(14)])
         kwargs.setdefault("font_size", FONT_SIZE)
+        # A thin 1-pixel cursor is hard to see on a phone. Make it thicker.
+        kwargs.setdefault("cursor_width", dp(2))
+        kwargs.setdefault("cursor_blink", True)
+        # Ask the phone keyboard for word suggestions and autocorrect.
+        # This only happens when the input type is plain text.
+        kwargs.setdefault("input_type", "text")
+        kwargs.setdefault("keyboard_suggestions", True)
         super().__init__(**kwargs)
         with self.canvas.before:
             self._fill = Color(*SURFACE)
@@ -240,49 +253,64 @@ class TodoApp(App):
         self.category_filter = ""  # "" means all categories
         self.editing_id = None
         self._syncing = False  # True while we set spinner values ourself
+        self.screen = "home"   # "home" shows the lists, "detail" one list
 
         Window.clearcolor = BACKGROUND
 
-        root = BoxLayout(orientation="vertical", padding=dp(14), spacing=dp(10))
+        self.root_layout = FloatLayout()
+        self.home_box = BoxLayout(orientation="vertical", padding=dp(14),
+                                  spacing=dp(10))
+        self.detail_box = self._build_detail()
 
-        # Title, with the number of open activities as a small subtitle.
-        header = BoxLayout(orientation="vertical", size_hint_y=None,
-                           height=dp(58), spacing=dp(2))
-        title = Label(
-            text="Todo Lists", font_size=sp(28), bold=True, color=TEXT,
-            halign="left", valign="middle", size_hint_y=None, height=dp(40),
+        # The round + button sits at the bottom right of the lists screen.
+        self.fab = primary_button(
+            "+", font_size=sp(32), bold=True, radius=dp(30),
+            size_hint=(None, None), size=(dp(60), dp(60)),
+            pos_hint={"right": 0.94, "y": 0.04},
         )
-        title.bind(width=lambda inst, w: setattr(inst, "text_size", (w, None)))
-        header.add_widget(title)
+        self.fab.bind(on_press=lambda *_a: self.ask_new_list())
+
+        self.show_home()
+        return self.root_layout
+
+    def _build_detail(self):
+        """The screen of one list: its activities, the add box, the filters."""
+        box = BoxLayout(orientation="vertical", padding=dp(14), spacing=dp(10))
+
+        # Top row: go back to the lists, rename this list, delete this list.
+        top_row = BoxLayout(orientation="horizontal", spacing=dp(8),
+                            size_hint_y=None, height=dp(44))
+        back = quiet_button("‹ Lists", font_size=sp(14), size_hint_x=None,
+                            width=dp(88), radius=dp(12))
+        back.bind(on_press=lambda *_a: self.show_home())
+        top_row.add_widget(back)
+        top_row.add_widget(Widget())  # pushes the next buttons to the right
+        rename = quiet_button("Rename", font_size=sp(14), size_hint_x=None,
+                              width=dp(92), radius=dp(12))
+        rename.bind(on_press=lambda *_a: self.ask_rename_list())
+        top_row.add_widget(rename)
+        remove = quiet_button("Delete list", font_size=sp(14),
+                              size_hint_x=None, width=dp(108), radius=dp(12))
+        remove.bind(on_press=lambda *_a: self.ask_delete_list())
+        top_row.add_widget(remove)
+        box.add_widget(top_row)
+
+        # List name, with the number of open activities as a small subtitle.
+        header = BoxLayout(orientation="vertical", size_hint_y=None,
+                           height=dp(56), spacing=dp(2))
+        self.name_label = Label(
+            text="", font_size=sp(26), bold=True, color=TEXT,
+            halign="left", valign="middle", size_hint_y=None, height=dp(38),
+        )
+        self.name_label.bind(width=lambda inst, w: setattr(inst, "text_size", (w, None)))
+        header.add_widget(self.name_label)
         self.subtitle = Label(
             text="", font_size=sp(14), color=MUTED,
             halign="left", valign="middle", size_hint_y=None, height=dp(16),
         )
         self.subtitle.bind(width=lambda inst, w: setattr(inst, "text_size", (w, None)))
         header.add_widget(self.subtitle)
-        root.add_widget(header)
-
-        # List card: choose a list, or make / rename / delete one.
-        list_card = Card(orientation="vertical", padding=dp(10), spacing=dp(8),
-                         size_hint_y=None, height=dp(120))
-        self.list_spinner = RoundedSpinner(
-            text="", font_size=sp(17), size_hint_y=None, height=dp(48),
-        )
-        self.list_spinner.bind(text=self._on_list_chosen)
-        list_card.add_widget(self.list_spinner)
-
-        list_actions = BoxLayout(orientation="horizontal", spacing=dp(8),
-                                 size_hint_y=None, height=dp(44))
-        for label, action in (
-            ("New list", self.ask_new_list),
-            ("Rename", self.ask_rename_list),
-            ("Delete list", self.ask_delete_list),
-        ):
-            button = quiet_button(label, font_size=sp(14), radius=dp(12))
-            button.bind(on_press=partial(lambda _b, fn=action: fn()))
-            list_actions.add_widget(button)
-        list_card.add_widget(list_actions)
-        root.add_widget(list_card)
+        box.add_widget(header)
 
         # Add card: one new activity, with an optional category.
         add_card = Card(orientation="vertical", padding=dp(10), spacing=dp(8),
@@ -308,7 +336,7 @@ class TodoApp(App):
         )
         self.category_input.bind(on_text_validate=lambda *_a: self.add_task())
         add_card.add_widget(self.category_input)
-        root.add_widget(add_card)
+        box.add_widget(add_card)
 
         # Toolbar: counts, category filter, clear completed.
         toolbar = BoxLayout(orientation="horizontal", spacing=dp(8),
@@ -333,7 +361,7 @@ class TodoApp(App):
         )
         self.clear_button.bind(on_press=lambda *_a: self.ask_clear_completed())
         toolbar.add_widget(self.clear_button)
-        root.add_widget(toolbar)
+        box.add_widget(toolbar)
 
         # Scrollable list of activity cards. The user scrolls with a finger.
         self.task_list = GridLayout(cols=1, spacing=dp(8),
@@ -342,10 +370,100 @@ class TodoApp(App):
         scroll = ScrollView(size_hint=(1, 1), bar_width=dp(3),
                             bar_color=(0.75, 0.78, 0.84, 1))
         scroll.add_widget(self.task_list)
-        root.add_widget(scroll)
+        box.add_widget(scroll)
+        return box
 
+    # --- moving between the lists screen and one list ---
+
+    def show_home(self):
+        """Show every list. Each list opens with a tap."""
+        self.screen = "home"
+        self.root_layout.clear_widgets()
+        self.root_layout.add_widget(self.home_box)
+        self.root_layout.add_widget(self.fab)
         self.refresh()
-        return root
+
+    def show_detail(self):
+        """Show the activities of the open list."""
+        self.screen = "detail"
+        self.root_layout.clear_widgets()
+        self.root_layout.add_widget(self.detail_box)
+        self.refresh()
+
+    def open_list(self, list_id):
+        if self.store.set_active_list(list_id):
+            self.editing_id = None
+            self.category_filter = ""
+            self.show_detail()
+
+    def _draw_home(self):
+        self.home_box.clear_widgets()
+
+        header = BoxLayout(orientation="vertical", size_hint_y=None,
+                           height=dp(58), spacing=dp(2))
+        title = Label(
+            text="Todo Lists", font_size=sp(28), bold=True, color=TEXT,
+            halign="left", valign="middle", size_hint_y=None, height=dp(38),
+        )
+        title.bind(width=lambda inst, w: setattr(inst, "text_size", (w, None)))
+        header.add_widget(title)
+        hint_text = ("Tap a list to open it" if self.store.lists()
+                     else "Use the + button to add a new list")
+        hint = Label(
+            text=hint_text, font_size=sp(14), color=MUTED,
+            halign="left", valign="middle", size_hint_y=None, height=dp(16),
+        )
+        hint.bind(width=lambda inst, w: setattr(inst, "text_size", (w, None)))
+        header.add_widget(hint)
+        self.home_box.add_widget(header)
+
+        grid = GridLayout(cols=1, spacing=dp(8), size_hint_y=None,
+                          padding=(0, dp(2)))
+        grid.bind(minimum_height=grid.setter("height"))
+        scroll = ScrollView(size_hint=(1, 1), bar_width=dp(3),
+                            bar_color=(0.75, 0.78, 0.84, 1))
+        scroll.add_widget(grid)
+        self.home_box.add_widget(scroll)
+
+        for lst in self.store.lists():
+            grid.add_widget(self._make_list_row(lst))
+        # Room at the end, so the + button never covers a list.
+        grid.add_widget(Widget(size_hint_y=None, height=dp(80)))
+
+    def _make_list_row(self, lst):
+        row = Card(orientation="horizontal", spacing=dp(8),
+                   size_hint_y=None, height=dp(66),
+                   padding=[dp(16), dp(8)], radius=dp(16))
+        name = Label(text=lst["name"], font_size=sp(19), color=TEXT,
+                     halign="left", valign="middle", size_hint_x=1)
+        name.bind(size=lambda inst, s: setattr(inst, "text_size", s))
+        row.add_widget(name)
+        arrow = Label(text="›", font_size=sp(24), color=FAINT,
+                      halign="right", valign="middle",
+                      size_hint_x=None, width=dp(22))
+        arrow.bind(size=lambda inst, s: setattr(inst, "text_size", s))
+        row.add_widget(arrow)
+        row.bind(on_touch_down=lambda inst, t: self._row_touch_start(inst, t))
+        row.bind(on_touch_up=partial(self._on_list_row_touch, lst["id"]))
+        return row
+
+    def _row_touch_start(self, card, touch):
+        """Remember where the finger landed, so a slow drag still scrolls."""
+        if card.collide_point(*touch.pos):
+            card._touch_start = touch.pos
+        return False
+
+    def _on_list_row_touch(self, list_id, card, touch):
+        """Open the list when the finger lifts close to where it landed."""
+        start = getattr(card, "_touch_start", None)
+        card._touch_start = None
+        if start is None or not card.collide_point(*touch.pos):
+            return False
+        moved = abs(touch.pos[0] - start[0]) + abs(touch.pos[1] - start[1])
+        if moved < dp(12):
+            self.open_list(list_id)
+            return True
+        return False
 
     # --- task actions: call the logic, then redraw ---
 
@@ -389,7 +507,7 @@ class TodoApp(App):
         if self.store.create_list(name) is not None:
             self.editing_id = None
             self.category_filter = ""
-            self.refresh()
+            self.show_detail()
 
     def rename_active_list(self, name):
         if self.store.rename_list(self.store.active_list_id(), name):
@@ -399,7 +517,7 @@ class TodoApp(App):
         if self.store.delete_list(self.store.active_list_id()):
             self.editing_id = None
             self.category_filter = ""
-            self.refresh()
+            self.show_home()
 
     def clear_completed_tasks(self):
         if self.store.clear_completed():
@@ -512,17 +630,6 @@ class TodoApp(App):
 
     # --- spinner events ---
 
-    def _on_list_chosen(self, _spinner, text):
-        if self._syncing:
-            return
-        for lst in self.store.lists():
-            if lst["name"] == text and lst["id"] != self.store.active_list_id():
-                self.store.set_active_list(lst["id"])
-                self.editing_id = None
-                self.category_filter = ""
-                self.refresh()
-                return
-
     def _on_filter_chosen(self, _spinner, text):
         if self._syncing:
             return
@@ -535,13 +642,12 @@ class TodoApp(App):
     # --- drawing ---
 
     def refresh(self):
+        if self.screen == "home":
+            self._draw_home()
+            return
+
         self._syncing = True
         try:
-            # List spinner
-            names = [lst["name"] for lst in self.store.lists()]
-            self.list_spinner.values = names
-            self.list_spinner.text = self.store.active_list()["name"]
-
             # Category filter spinner
             categories = self.store.categories()
             if self.category_filter and self.category_filter not in categories:
@@ -553,6 +659,7 @@ class TodoApp(App):
         finally:
             self._syncing = False
 
+        self.name_label.text = self.store.active_list()["name"]
         counts = self.store.counts()
         word = "activity" if counts["total"] == 1 else "activities"
         self.subtitle.text = (
