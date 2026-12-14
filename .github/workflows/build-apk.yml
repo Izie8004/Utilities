@@ -14,15 +14,15 @@ jobs:
       # Allow the placeholder domain org.example for this debug build.
       BUILDOZER_ALLOW_ORG_TEST_DOMAIN: "1"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Set up Python 3.11
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.11"
 
       - name: Set up Java 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "17"
@@ -48,6 +48,8 @@ jobs:
           unzip -q /tmp/cmdline-tools.zip -d /tmp/cmdline-tools-extract
           cp -r /tmp/cmdline-tools-extract/cmdline-tools/* "$SDK_DIR/cmdline-tools/latest/"
           SDKMANAGER="$SDK_DIR/cmdline-tools/latest/bin/sdkmanager"
+          # Show the install log even when a command below fails.
+          trap 'cat sdk-install.log 2>/dev/null || true' EXIT
           # Accept all licences first. The yes tool can break the pipe.
           # So ignore its failure here. The install step checks the folders.
           yes | "$SDKMANAGER" --sdk_root="$SDK_DIR" --licenses > sdk-licenses.log 2>&1 || true
@@ -55,10 +57,17 @@ jobs:
           "$SDKMANAGER" --sdk_root="$SDK_DIR" "platforms;android-36" < /dev/null > sdk-install.log 2>&1
           "$SDKMANAGER" --sdk_root="$SDK_DIR" "build-tools;35.0.0" < /dev/null >> sdk-install.log 2>&1
           "$SDKMANAGER" --sdk_root="$SDK_DIR" "platform-tools" < /dev/null >> sdk-install.log 2>&1
-          cat sdk-install.log
           test -d "$SDK_DIR/platforms/android-36"
           test -d "$SDK_DIR/build-tools/35.0.0"
           test -d "$SDK_DIR/platform-tools"
+          # Run the same aidl check that Buildozer runs, so a bad install
+          # stops here and not later. A working aidl exits with code 1
+          # when it gets no arguments.
+          AIDL="$SDK_DIR/build-tools/35.0.0/aidl"
+          test -x "$AIDL" || { echo "::error::aidl is missing at $AIDL"; exit 1; }
+          rc=0
+          "$AIDL" > /dev/null 2>&1 || rc=$?
+          test "$rc" -eq 1 || { echo "::error::aidl cannot run (exit code $rc)"; exit 1; }
           # Buildozer 1.6 looks only at the old path tools/bin/sdkmanager.
           # The new tool is at cmdline-tools/latest/bin/sdkmanager.
           # Link the old path to the new tool so Buildozer finds it.
@@ -74,14 +83,15 @@ jobs:
           buildozer -v android debug 2>&1 | tee -a build.log
 
       - name: Save the APK
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: todo-list-apk
           path: bin/*.apk
+          if-no-files-found: error
 
       - name: Save the build log (only when the build fails)
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: build-log
           path: |
