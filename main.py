@@ -8,6 +8,9 @@ On a phone, build an APK with Buildozer. See README.md.
 Features:
 - Add an activity, with an optional category.
 - Tick an activity to cross it out. Tick again to bring it back.
+- The add box takes many lines: one activity for each line. The round
+  ○ button adds only the line where the cursor is.
+- Round ticks instead of square boxes.
 - Edit an activity in place. Delete an activity.
 - Filter activities by category.
 - Clear all crossed-out activities with one tap.
@@ -31,12 +34,11 @@ from pathlib import Path
 
 from kivy.app import App
 from kivy.core.window import Window
-from kivy.graphics import Color, Line, RoundedRectangle
+from kivy.graphics import Color, Ellipse, Line, RoundedRectangle
 from kivy.metrics import dp, sp
-from kivy.properties import ListProperty, NumericProperty
+from kivy.properties import BooleanProperty, ListProperty, NumericProperty
 from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.button import Button
-from kivy.uix.checkbox import CheckBox
 from kivy.uix.floatlayout import FloatLayout
 from kivy.uix.gridlayout import GridLayout
 from kivy.uix.label import Label
@@ -61,6 +63,7 @@ FAINT = (0.639, 0.667, 0.729, 1)        # hints and empty state
 QUIET = (0.937, 0.945, 0.961, 1)        # small grey buttons
 QUIET_DOWN = (0.882, 0.898, 0.925, 1)
 BORDER = (0.867, 0.886, 0.922, 1)       # input outline
+CARET = (0.106, 0.122, 0.165, 1)        # the typing cursor
 DISABLED_BG = (0.898, 0.910, 0.937, 1)
 DISABLED_FG = (0.639, 0.667, 0.729, 1)
 
@@ -188,9 +191,6 @@ class RoundedInput(TextInput):
         kwargs.setdefault("selection_color", (0.294, 0.259, 0.898, 0.3))
         kwargs.setdefault("padding", [dp(14), dp(14), dp(14), dp(14)])
         kwargs.setdefault("font_size", FONT_SIZE)
-        # A thin 1-pixel cursor is hard to see on a phone. Make it thicker.
-        kwargs.setdefault("cursor_width", dp(2))
-        kwargs.setdefault("cursor_blink", True)
         # Ask the phone keyboard for word suggestions and autocorrect.
         # This only happens when the input type is plain text.
         kwargs.setdefault("input_type", "text")
@@ -203,8 +203,36 @@ class RoundedInput(TextInput):
             self._line = Line(width=1)
         self.bind(pos=self._redraw, size=self._redraw, radius=self._redraw,
                   focus=self._refocus)
+        for prop in ("cursor_pos", "pos", "size", "focus", "_cursor_blink",
+                     "line_height", "scroll_x", "scroll_y", "text"):
+            self.bind(**{prop: self._place_caret})
         self._redraw()
         self._refocus()
+        self._place_caret()
+
+    def _update_graphics(self, *largs):
+        # The text redraw clears the canvas. Put the caret back after it.
+        super()._update_graphics(*largs)
+        self._place_caret()
+
+    def _place_caret(self, *_args):
+        """Draw a thick bar where the next letter will go.
+
+        Kivy 2.3 does not draw the text cursor at all, so this app draws
+        its own. The bar shows while the box has focus and hides when
+        the blinking turns it off.
+        """
+        after = self.canvas.after
+        if getattr(self, "_caret", None) not in after.children:
+            with after:
+                self._caret_color = Color(*CARET)
+                self._caret = RoundedRectangle(radius=[dp(1)])
+        show = self.focus and not self._cursor_blink
+        self._caret_color.rgba = CARET if show else (0, 0, 0, 0)
+        cx, cy = self._cursor_visual_pos
+        height = max(dp(14), self._cursor_visual_height)
+        self._caret.pos = (cx, cy - height)
+        self._caret.size = (dp(2), height)
 
     def _redraw(self, *_args):
         self._rect.pos = self.pos
@@ -243,6 +271,61 @@ class RoundedSpinner(Spinner):
 
     def _repaint(self, *_args):
         self._fill.rgba = QUIET_DOWN if self.state == "down" else QUIET
+
+
+class CircleCheck(Widget):
+    """A round tick. Tap it to cross an activity out, tap again to bring it back.
+
+    A circle instead of a square box, like the notes app on many phones.
+    """
+
+    active = BooleanProperty(False)
+    disabled = BooleanProperty(False)
+    radius = NumericProperty(dp(12))
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self._start = None
+        with self.canvas:
+            self._ring_color = Color(*BORDER)
+            self._ring = Line(width=dp(2))
+            self._dot_color = Color(0, 0, 0, 0)
+            self._dot = Ellipse()
+        self.bind(pos=self._redraw, size=self._redraw, radius=self._redraw,
+                  active=self._redraw, disabled=self._redraw)
+        self._redraw()
+
+    def _redraw(self, *_args):
+        r = self.radius
+        cx, cy = self.center
+        if self.active:
+            ring, dot = ACCENT, ACCENT
+        elif self.disabled:
+            ring, dot = DISABLED_FG, (0, 0, 0, 0)
+        else:
+            ring, dot = BORDER, (0, 0, 0, 0)
+        self._ring_color.rgba = ring
+        self._ring.width = dp(2)
+        self._ring.circle = (cx, cy, max(dp(4), r))
+        inner = max(dp(2), r - dp(4))
+        self._dot_color.rgba = dot
+        self._dot.pos = (cx - inner, cy - inner)
+        self._dot.size = (inner * 2, inner * 2)
+
+    def on_touch_down(self, touch):
+        # Only a short tap ticks it, so a drag still scrolls the list.
+        self._start = touch.pos if self.collide_point(*touch.pos) else None
+        return False
+
+    def on_touch_up(self, touch):
+        start, self._start = self._start, None
+        if start is None or self.disabled:
+            return False
+        moved = abs(touch.pos[0] - start[0]) + abs(touch.pos[1] - start[1])
+        if moved < dp(12) and self.collide_point(*touch.pos):
+            self.active = not self.active
+            return True
+        return False
 
 
 class TodoApp(App):
@@ -312,30 +395,39 @@ class TodoApp(App):
         header.add_widget(self.subtitle)
         box.add_widget(header)
 
-        # Add card: one new activity, with an optional category.
+        # Add card: many lines, so several activities can be typed at once.
         add_card = Card(orientation="vertical", padding=dp(10), spacing=dp(8),
-                        size_hint_y=None, height=dp(122))
-        top_row = BoxLayout(orientation="horizontal", spacing=dp(8),
-                            size_hint_y=None, height=INPUT_HEIGHT)
+                        size_hint_y=None, height=dp(176))
         self.text_input = RoundedInput(
-            hint_text="What do you need to do?", multiline=False, size_hint_x=1,
+            hint_text="One activity for each line.\n"
+                      "Tap ○ to add only the line you are on.",
+            multiline=True, size_hint_y=None, height=dp(96),
         )
-        self.text_input.bind(on_text_validate=lambda *_a: self.add_task())
-        top_row.add_widget(self.text_input)
+        add_card.add_widget(self.text_input)
+
+        action_row = BoxLayout(orientation="horizontal", spacing=dp(8),
+                               size_hint_y=None, height=dp(46))
+        self.line_button = primary_button(
+            "○", font_size=sp(22), bold=True, radius=dp(23),
+            size_hint_x=None, width=dp(46),
+        )
+        self.line_button.bind(on_press=lambda *_a: self.mark_line_as_task())
+        action_row.add_widget(self.line_button)
+
+        self.category_input = RoundedInput(
+            hint_text="Category", multiline=False, font_size=sp(15),
+            size_hint_x=1, height=dp(46),
+            padding=[dp(12), dp(11), dp(12), dp(11)],
+        )
+        action_row.add_widget(self.category_input)
+
         add_button = primary_button(
-            "Add", font_size=sp(18), bold=True,
+            "Add all", font_size=sp(16), bold=True,
             size_hint_x=None, width=dp(86), radius=dp(14),
         )
         add_button.bind(on_press=lambda *_a: self.add_task())
-        top_row.add_widget(add_button)
-        add_card.add_widget(top_row)
-
-        self.category_input = RoundedInput(
-            hint_text="Category (optional)", multiline=False, font_size=sp(16),
-            size_hint_y=None, height=dp(44), padding=[dp(14), dp(11), dp(14), dp(11)],
-        )
-        self.category_input.bind(on_text_validate=lambda *_a: self.add_task())
-        add_card.add_widget(self.category_input)
+        action_row.add_widget(add_button)
+        add_card.add_widget(action_row)
         box.add_widget(add_card)
 
         # Toolbar: counts, category filter, clear completed.
@@ -467,9 +559,33 @@ class TodoApp(App):
 
     # --- task actions: call the logic, then redraw ---
 
+    def _lines_of_input(self):
+        """The text box holds one activity per line. Return the lines."""
+        return self.text_input.text.split("\n")
+
+    def mark_line_as_task(self):
+        """Add the line where the cursor is as one activity, then remove it."""
+        lines = self._lines_of_input()
+        _col, row = self.text_input.cursor
+        if row < 0 or row >= len(lines):
+            return
+        text = lines[row].strip()
+        if not text:
+            return
+        if self.store.add_task(text, self.category_input.text) is None:
+            return
+        del lines[row]
+        self.text_input.text = "\n".join(lines)
+        self.text_input.cursor = (0, min(row, max(0, len(lines) - 1)))
+        self.refresh()
+
     def add_task(self):
-        task = self.store.add_task(self.text_input.text, self.category_input.text)
-        if task is not None:
+        """Add every non-empty line as an activity."""
+        added = 0
+        for line in self._lines_of_input():
+            if self.store.add_task(line, self.category_input.text) is not None:
+                added += 1
+        if added:
             self.text_input.text = ""
             self.category_input.text = ""
             self.refresh()
@@ -562,7 +678,8 @@ class TodoApp(App):
                              size_hint_y=None, height=dp(30), halign="left",
                              text_size=(None, None)))
         text_input = RoundedInput(
-            text=initial, multiline=False, size_hint_y=None, height=INPUT_HEIGHT,
+            text=initial, multiline=False, size_hint_y=None, height=dp(44),
+            font_size=sp(17), padding=[dp(14), dp(10), dp(14), dp(10)],
         )
         box.add_widget(text_input)
         row = self._button_row()
@@ -695,9 +812,9 @@ class TodoApp(App):
                    radius=dp(16),
                    fill=(0.988, 0.988, 0.996, 1) if task["done"] else SURFACE)
 
-        # A big checkbox. Tick it to cross the activity out.
-        checkbox = CheckBox(active=task["done"], size_hint_x=None,
-                            width=dp(48), color=ACCENT)
+        # A big round tick. Tap it to cross the activity out.
+        checkbox = CircleCheck(active=task["done"], size_hint_x=None,
+                               width=dp(44), radius=dp(11))
         checkbox.bind(active=partial(self._on_check_changed, task["id"]))
         row.add_widget(checkbox)
 
@@ -739,8 +856,8 @@ class TodoApp(App):
                    size_hint_y=None, height=ROW_HEIGHT, padding=[dp(10), dp(8)],
                    radius=dp(16), outline=ACCENT)
 
-        checkbox = CheckBox(active=task["done"], size_hint_x=None,
-                            width=dp(48), color=ACCENT, disabled=True)
+        checkbox = CircleCheck(active=task["done"], size_hint_x=None,
+                               width=dp(44), radius=dp(11), disabled=True)
         row.add_widget(checkbox)
 
         edit_input = RoundedInput(
