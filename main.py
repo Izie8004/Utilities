@@ -11,10 +11,9 @@ Features:
 - The add box takes many lines: one activity for each line. The round
   + button adds only the line where the cursor is.
 - Round ticks instead of square boxes.
-- Edit an activity in place. Delete an activity.
-- Filter activities by category.
-- Clear all crossed-out activities with one tap.
 - Use many named lists (new list, rename, delete list).
+- Tap and hold a list or an activity to see its options (open, rename,
+  edit, delete).
 
 Tasks are saved in a JSON file (todos.json). On Android the file
 is in the app's own folder (user_data_dir). On a computer it is
@@ -73,6 +72,7 @@ ROW_HEIGHT = dp(76)
 INPUT_HEIGHT = dp(56)
 BUTTON_HEIGHT = dp(52)
 FONT_SIZE = 20
+HOLD_SECONDS = 0.5   # a finger held this long counts as a long press
 ALL_CATEGORIES = "All categories"
 
 # Android keyboard type for normal typing: text class plus autocorrect.
@@ -279,8 +279,11 @@ class RoundedInput(TextInput):
         self._outline.rgba = ACCENT if self.focus else BORDER
         if self.focus and platform == "android":
             # Let the keyboard open, then ask it for a normal text keyboard.
+            # Call it twice, because some phones build the keyboard slowly.
             Clock.schedule_once(
                 lambda *_a: ask_android_for_suggestions(), 0.4)
+            Clock.schedule_once(
+                lambda *_a: ask_android_for_suggestions(), 1.2)
 
 
 class RoundedSpinner(Spinner):
@@ -398,22 +401,20 @@ class TodoApp(App):
         """The screen of one list: its activities, the add box, the filters."""
         box = BoxLayout(orientation="vertical", padding=dp(14), spacing=dp(10))
 
-        # Top row: go back to the lists, rename this list, delete this list.
+        # Top row: go back to the lists. List options live in the menu
+        # that a long press on the title opens.
         top_row = BoxLayout(orientation="horizontal", spacing=dp(8),
                             size_hint_y=None, height=dp(44))
         back = quiet_button("‹ Lists", font_size=sp(14), size_hint_x=None,
                             width=dp(88), radius=dp(12))
         back.bind(on_press=lambda *_a: self.show_home())
         top_row.add_widget(back)
-        top_row.add_widget(Widget())  # pushes the next buttons to the right
-        rename = quiet_button("Rename", font_size=sp(14), size_hint_x=None,
-                              width=dp(92), radius=dp(12))
-        rename.bind(on_press=lambda *_a: self.ask_rename_list())
-        top_row.add_widget(rename)
-        remove = quiet_button("Delete list", font_size=sp(14),
-                              size_hint_x=None, width=dp(108), radius=dp(12))
-        remove.bind(on_press=lambda *_a: self.ask_delete_list())
-        top_row.add_widget(remove)
+        hint = Label(
+            text="Hold the title for list options", font_size=sp(12),
+            color=FAINT, halign="right", valign="middle", size_hint_x=1,
+        )
+        hint.bind(size=lambda inst, s: setattr(inst, "text_size", s))
+        top_row.add_widget(hint)
         box.add_widget(top_row)
 
         # List name, with the number of open activities as a small subtitle.
@@ -424,6 +425,10 @@ class TodoApp(App):
             halign="left", valign="middle", size_hint_y=None, height=dp(38),
         )
         self.name_label.bind(width=lambda inst, w: setattr(inst, "text_size", (w, None)))
+        # A long press on the title opens the menu of this list.
+        self.name_label.bind(
+            on_touch_down=lambda inst, t: self._press_start(inst, t),
+            on_touch_up=self._on_title_touch)
         header.add_widget(self.name_label)
         self.subtitle = Label(
             text="", font_size=sp(14), color=MUTED,
@@ -538,7 +543,8 @@ class TodoApp(App):
         )
         title.bind(width=lambda inst, w: setattr(inst, "text_size", (w, None)))
         header.add_widget(title)
-        hint_text = ("Tap a list to open it" if self.store.lists()
+        hint_text = ("Tap a list to open it. Hold it for options."
+                     if self.store.lists()
                      else "Use the + button to add a new list")
         hint = Label(
             text=hint_text, font_size=sp(14), color=MUTED,
@@ -574,25 +580,60 @@ class TodoApp(App):
                       size_hint_x=None, width=dp(22))
         arrow.bind(size=lambda inst, s: setattr(inst, "text_size", s))
         row.add_widget(arrow)
-        row.bind(on_touch_down=lambda inst, t: self._row_touch_start(inst, t))
+        row.bind(on_touch_down=lambda inst, t: self._press_start(inst, t))
         row.bind(on_touch_up=partial(self._on_list_row_touch, lst["id"]))
         return row
 
-    def _row_touch_start(self, card, touch):
-        """Remember where the finger landed, so a slow drag still scrolls."""
-        if card.collide_point(*touch.pos):
-            card._touch_start = touch.pos
+    # --- taps and long presses ---
+
+    def _press_start(self, widget, touch):
+        """Remember where and when the finger landed on a row."""
+        if widget.collide_point(*touch.pos):
+            widget._press_pos = touch.pos
+            widget._press_time = touch.time_update
         return False
 
-    def _on_list_row_touch(self, list_id, card, touch):
-        """Open the list when the finger lifts close to where it landed."""
-        start = getattr(card, "_touch_start", None)
-        card._touch_start = None
-        if start is None or not card.collide_point(*touch.pos):
-            return False
+    def _press_kind(self, widget, touch):
+        """Return "tap", "hold" or None for the finger that just lifted.
+
+        A short stay is a tap. A long stay is a hold (a long press).
+        A big movement is a scroll, and it does nothing here.
+        """
+        start = getattr(widget, "_press_pos", None)
+        started = getattr(widget, "_press_time", 0)
+        widget._press_pos = None
+        widget._press_time = 0
+        if start is None or not widget.collide_point(*touch.pos):
+            return None
         moved = abs(touch.pos[0] - start[0]) + abs(touch.pos[1] - start[1])
-        if moved < dp(12):
+        if moved >= dp(12):
+            return None
+        if touch.time_update - started >= HOLD_SECONDS:
+            return "hold"
+        return "tap"
+
+    def _on_list_row_touch(self, list_id, card, touch):
+        """A tap opens the list. A long press opens the menu of the list."""
+        kind = self._press_kind(card, touch)
+        if kind == "hold":
+            self.show_list_menu(list_id)
+            return True
+        if kind == "tap":
             self.open_list(list_id)
+            return True
+        return False
+
+    def _on_task_row_touch(self, task_id, card, touch):
+        """A long press on an activity opens its menu. A tap does nothing."""
+        if self._press_kind(card, touch) == "hold":
+            self.show_task_menu(task_id)
+            return True
+        return False
+
+    def _on_title_touch(self, label, touch):
+        """A long press on the list title opens the menu of the list."""
+        if self._press_kind(label, touch) == "hold":
+            self.show_list_menu(self.store.active_list_id())
             return True
         return False
 
@@ -664,15 +705,19 @@ class TodoApp(App):
             self.category_filter = ""
             self.show_detail()
 
-    def rename_active_list(self, name):
-        if self.store.rename_list(self.store.active_list_id(), name):
+    def rename_list_by_id(self, list_id, name):
+        if self.store.rename_list(list_id, name):
             self.refresh()
 
-    def delete_active_list(self):
-        if self.store.delete_list(self.store.active_list_id()):
-            self.editing_id = None
-            self.category_filter = ""
+    def delete_list_by_id(self, list_id):
+        if not self.store.delete_list(list_id):
+            return
+        self.editing_id = None
+        self.category_filter = ""
+        if self.screen == "detail":
             self.show_home()
+        else:
+            self.refresh()
 
     def clear_completed_tasks(self):
         if self.store.clear_completed():
@@ -686,23 +731,71 @@ class TodoApp(App):
             lambda name: self.create_list_named(name),
         )
 
-    def ask_rename_list(self):
+    def ask_rename_list(self, list_id, current_name):
         self._ask_text(
-            "Rename list", "New name for this list:",
-            self.store.active_list()["name"],
-            lambda name: self.rename_active_list(name),
+            "Rename list", "New name for this list:", current_name or "",
+            partial(self.rename_list_by_id, list_id),
         )
 
-    def ask_delete_list(self):
-        active = self.store.active_list()
+    def ask_delete_list(self, list_id, name):
         if len(self.store.lists()) <= 1:
             self._show_message("Delete list", "You need at least one list.")
             return
         self._ask_confirm(
             "Delete list",
-            f'Delete the list "{active["name"]}" and all its activities?',
-            "Delete", self.delete_active_list,
+            f'Delete the list "{name}" and all its activities?',
+            "Delete", partial(self.delete_list_by_id, list_id),
         )
+
+    # --- the menu that a long press opens ---
+
+    def show_list_menu(self, list_id):
+        """Show the actions of one list: open, rename, delete."""
+        name = self._list_name(list_id)
+        self._show_actions(
+            name or "List",
+            [("Open", partial(self.open_list, list_id)),
+             ("Rename", partial(self.ask_rename_list, list_id, name)),
+             ("Delete", partial(self.ask_delete_list, list_id, name))],
+        )
+
+    def show_task_menu(self, task_id):
+        """Show the actions of one activity: edit, delete."""
+        text = self._task_text(task_id)
+        title = text if len(text) <= 24 else text[:24] + "..."
+        self._show_actions(
+            title or "Activity",
+            [("Edit", partial(self.start_edit, task_id)),
+             ("Delete", partial(self.delete_task, task_id))],
+        )
+
+    def _show_actions(self, title, actions):
+        """A small menu: one tall button for each action."""
+        box = BoxLayout(orientation="vertical", padding=dp(6), spacing=dp(8))
+        popup = self._make_popup(
+            title, box, dp(66) + len(actions) * (dp(48) + dp(8)))
+        for text, action in actions:
+            button = quiet_button(text, font_size=sp(16), radius=dp(12),
+                                  size_hint_y=None, height=dp(48))
+            button.bind(on_press=partial(self._run_action, popup, action))
+            box.add_widget(button)
+        popup.open()
+
+    def _run_action(self, popup, action, *_args):
+        popup.dismiss()
+        action()
+
+    def _list_name(self, list_id):
+        for lst in self.store.lists():
+            if lst["id"] == list_id:
+                return lst["name"]
+        return ""
+
+    def _task_text(self, task_id):
+        for task in self.store.tasks():
+            if task["id"] == task_id:
+                return task["text"]
+        return ""
 
     def ask_clear_completed(self):
         self._ask_confirm(
@@ -875,17 +968,10 @@ class TodoApp(App):
         label.bind(width=lambda inst, w: setattr(inst, "text_size", (w, inst.height)))
         row.add_widget(label)
 
-        edit_button = quiet_button("Edit", font_size=sp(13),
-                                  size_hint_x=None, width=dp(58), radius=dp(11))
-        edit_button.bind(on_press=partial(
-            lambda _b, tid=task["id"]: self.start_edit(tid)))
-        row.add_widget(edit_button)
-
-        delete_button = quiet_button("Delete", font_size=sp(13),
-                                     size_hint_x=None, width=dp(70), radius=dp(11))
-        delete_button.bind(on_press=partial(
-            lambda _b, tid=task["id"]: self.delete_task(tid)))
-        row.add_widget(delete_button)
+        # A tap on the round tick crosses the activity out. A long press
+        # on the row opens the menu for edit and delete.
+        row.bind(on_touch_down=lambda inst, t: self._press_start(inst, t))
+        row.bind(on_touch_up=partial(self._on_task_row_touch, task["id"]))
 
         row._checkbox = checkbox  # kept for checks and tests
         return row
