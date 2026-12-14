@@ -16,6 +16,20 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # Keep the big downloads (Android SDK, NDK) and the compiled Python
+      # between runs. The first run fills the cache. Later runs restore it
+      # and skip most of the work. A change to buildozer.spec makes a new
+      # cache, because the Android level or the NDK may have changed.
+      - name: Restore build cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.buildozer
+            .buildozer
+          key: buildozer-${{ runner.os }}-${{ hashFiles('buildozer.spec') }}
+          restore-keys: |
+            buildozer-${{ runner.os }}-
+
       - name: Set up Python 3.11
         uses: actions/setup-python@v7
         with:
@@ -43,6 +57,13 @@ jobs:
         shell: bash
         run: |
           SDK_DIR="$HOME/.buildozer/android/platform/android-sdk"
+          # The cache may already hold good Android tools. Then skip it all.
+          if [ -x "$SDK_DIR/build-tools/35.0.0/aidl" ] \
+            && [ -d "$SDK_DIR/platforms/android-36" ] \
+            && [ -f "$SDK_DIR/tools/bin/sdkmanager" ]; then
+            echo "Android tools found in the cache. Skip the download."
+            exit 0
+          fi
           mkdir -p "$SDK_DIR/cmdline-tools/latest"
           curl -fsSL -o /tmp/cmdline-tools.zip https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
           unzip -q /tmp/cmdline-tools.zip -d /tmp/cmdline-tools-extract
