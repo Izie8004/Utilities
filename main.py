@@ -9,7 +9,7 @@ Features:
 - Add an activity, with an optional category.
 - Tick an activity to cross it out. Tick again to bring it back.
 - The add box takes many lines: one activity for each line. The round
-  ○ button adds only the line where the cursor is.
+  + button adds only the line where the cursor is.
 - Round ticks instead of square boxes.
 - Edit an activity in place. Delete an activity.
 - Filter activities by category.
@@ -33,6 +33,7 @@ from functools import partial
 from pathlib import Path
 
 from kivy.app import App
+from kivy.clock import Clock
 from kivy.core.window import Window
 from kivy.graphics import Color, Ellipse, Line, RoundedRectangle
 from kivy.metrics import dp, sp
@@ -47,7 +48,7 @@ from kivy.uix.scrollview import ScrollView
 from kivy.uix.spinner import Spinner
 from kivy.uix.textinput import TextInput
 from kivy.uix.widget import Widget
-from kivy.utils import escape_markup
+from kivy.utils import escape_markup, platform
 
 from todo_logic import TodoLists
 
@@ -73,6 +74,39 @@ INPUT_HEIGHT = dp(56)
 BUTTON_HEIGHT = dp(52)
 FONT_SIZE = 20
 ALL_CATEGORIES = "All categories"
+
+# Android keyboard type for normal typing: text class plus autocorrect.
+# This is what makes the phone keyboard show word suggestions.
+ANDROID_TEXT_INPUT = 1 | 32768  # TYPE_CLASS_TEXT | TYPE_TEXT_FLAG_AUTO_CORRECT
+
+
+def ask_android_for_suggestions():
+    """Ask Android for a normal typing keyboard, so word suggestions show.
+
+    The keyboard code inside Kivy asks Android for a "visible password"
+    keyboard on a phone. That kind of keyboard has no word suggestions
+    and no autocorrect, so typing feels like a password box. This call
+    switches to a normal text keyboard and opens the keyboard again.
+
+    On a computer this does nothing.
+    """
+    if platform != "android":
+        return
+    try:
+        from android.runnable import run_on_ui_thread
+        from jnius import autoclass
+    except Exception:
+        return
+
+    @run_on_ui_thread
+    def apply():
+        try:
+            autoclass("org.kivy.android.PythonActivity").changeKeyboard(
+                ANDROID_TEXT_INPUT)
+        except Exception:
+            pass
+
+    apply()
 
 
 def default_data_path(app=None):
@@ -243,6 +277,10 @@ class RoundedInput(TextInput):
 
     def _refocus(self, *_args):
         self._outline.rgba = ACCENT if self.focus else BORDER
+        if self.focus and platform == "android":
+            # Let the keyboard open, then ask it for a normal text keyboard.
+            Clock.schedule_once(
+                lambda *_a: ask_android_for_suggestions(), 0.4)
 
 
 class RoundedSpinner(Spinner):
@@ -400,15 +438,16 @@ class TodoApp(App):
                         size_hint_y=None, height=dp(176))
         self.text_input = RoundedInput(
             hint_text="One activity for each line.\n"
-                      "Tap ○ to add only the line you are on.",
+                      "Tap + to add only the line you are on.",
             multiline=True, size_hint_y=None, height=dp(96),
         )
         add_card.add_widget(self.text_input)
 
         action_row = BoxLayout(orientation="horizontal", spacing=dp(8),
                                size_hint_y=None, height=dp(46))
+        # A plus sign, because the phone font has no ○ symbol.
         self.line_button = primary_button(
-            "○", font_size=sp(22), bold=True, radius=dp(23),
+            "+", font_size=sp(26), bold=True, radius=dp(23),
             size_hint_x=None, width=dp(46),
         )
         self.line_button.bind(on_press=lambda *_a: self.mark_line_as_task())
