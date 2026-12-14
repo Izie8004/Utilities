@@ -17,13 +17,19 @@ Tasks are saved in a JSON file (todos.json). On Android the file
 is in the app's own folder (user_data_dir). On a computer it is
 todos.json next to this script. All task rules live in
 todo_logic.py; this file is only the screen.
+
+Look and feel: soft light background, white rounded cards, one
+indigo accent colour. All colours are in the THEME block below.
 """
 
 from functools import partial
 from pathlib import Path
 
 from kivy.app import App
-from kivy.metrics import dp
+from kivy.core.window import Window
+from kivy.graphics import Color, Line, RoundedRectangle
+from kivy.metrics import dp, sp
+from kivy.properties import ListProperty, NumericProperty
 from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.button import Button
 from kivy.uix.checkbox import CheckBox
@@ -37,8 +43,23 @@ from kivy.utils import escape_markup
 
 from todo_logic import TodoLists
 
+# --- THEME: every colour and size of the app lives here -------------
+
+BACKGROUND = (0.949, 0.957, 0.969, 1)   # page behind the cards
+SURFACE = (1, 1, 1, 1)                  # card and input fill
+ACCENT = (0.294, 0.259, 0.898, 1)       # buttons, checkbox, focus
+ACCENT_DOWN = (0.231, 0.200, 0.760, 1)  # accent while pressed
+TEXT = (0.106, 0.122, 0.165, 1)         # main text
+MUTED = (0.435, 0.463, 0.529, 1)        # second level text
+FAINT = (0.639, 0.667, 0.729, 1)        # hints and empty state
+QUIET = (0.937, 0.945, 0.961, 1)        # small grey buttons
+QUIET_DOWN = (0.882, 0.898, 0.925, 1)
+BORDER = (0.867, 0.886, 0.922, 1)       # input outline
+DISABLED_BG = (0.898, 0.910, 0.937, 1)
+DISABLED_FG = (0.639, 0.667, 0.729, 1)
+
 # Big touch sizes for a phone. dp means density-independent pixels.
-ROW_HEIGHT = dp(64)
+ROW_HEIGHT = dp(76)
 INPUT_HEIGHT = dp(56)
 BUTTON_HEIGHT = dp(52)
 FONT_SIZE = 20
@@ -52,6 +73,165 @@ def default_data_path(app=None):
     return Path(__file__).with_name("todos.json")
 
 
+# --- small building blocks ------------------------------------------
+
+
+class Card(BoxLayout):
+    """A white, rounded panel. Cards hold the other widgets."""
+
+    fill = ListProperty(SURFACE)
+    outline = ListProperty((0, 0, 0, 0))
+    radius = NumericProperty(dp(18))
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        with self.canvas.before:
+            self._fill = Color(*self.fill)
+            self._rect = RoundedRectangle(radius=[self.radius])
+            self._outline = Color(*self.outline)
+            self._line = Line(width=1)
+        self.bind(pos=self._redraw, size=self._redraw, radius=self._redraw,
+                  fill=self._refill, outline=self._refill)
+        self._redraw()
+        self._refill()
+
+    def _redraw(self, *_args):
+        self._rect.pos = self.pos
+        self._rect.size = self.size
+        self._rect.radius = [self.radius]
+        self._line.rounded_rectangle = (
+            self.x, self.y, self.width, self.height, self.radius)
+
+    def _refill(self, *_args):
+        self._fill.rgba = self.fill
+        self._outline.rgba = self.outline
+
+
+class SurfaceButton(Button):
+    """A button with a rounded, drawn background.
+
+    Use primary_button() or quiet_button(); do not style it by hand.
+    """
+
+    fill = ListProperty(ACCENT)
+    fill_down = ListProperty(ACCENT_DOWN)
+    label_color = ListProperty((1, 1, 1, 1))
+    radius = NumericProperty(dp(14))
+
+    def __init__(self, **kwargs):
+        kwargs.setdefault("background_normal", "")
+        kwargs.setdefault("background_down", "")
+        kwargs.setdefault("background_color", (0, 0, 0, 0))
+        super().__init__(**kwargs)
+        with self.canvas.before:
+            self._fill = Color(*self.fill)
+            self._rect = RoundedRectangle(radius=[self.radius])
+        self.bind(pos=self._redraw, size=self._redraw, radius=self._redraw,
+                  state=self._repaint, disabled=self._repaint,
+                  fill=self._repaint, fill_down=self._repaint,
+                  label_color=self._repaint)
+        self._redraw()
+        self._repaint()
+
+    def _redraw(self, *_args):
+        self._rect.pos = self.pos
+        self._rect.size = self.size
+        self._rect.radius = [self.radius]
+
+    def _repaint(self, *_args):
+        if self.disabled:
+            self._fill.rgba = DISABLED_BG
+            self.color = DISABLED_FG
+        elif self.state == "down":
+            self._fill.rgba = self.fill_down
+            self.color = self.label_color
+        else:
+            self._fill.rgba = self.fill
+            self.color = self.label_color
+
+
+def primary_button(text, **kwargs):
+    """The main action of a screen or card: indigo, white text."""
+    kwargs.setdefault("fill", ACCENT)
+    kwargs.setdefault("fill_down", ACCENT_DOWN)
+    kwargs.setdefault("label_color", (1, 1, 1, 1))
+    return SurfaceButton(text=text, **kwargs)
+
+
+def quiet_button(text, **kwargs):
+    """A small second-level action: light grey, dark text."""
+    kwargs.setdefault("fill", QUIET)
+    kwargs.setdefault("fill_down", QUIET_DOWN)
+    kwargs.setdefault("label_color", TEXT)
+    return SurfaceButton(text=text, **kwargs)
+
+
+class RoundedInput(TextInput):
+    """A text box that matches the cards: white, rounded, thin outline."""
+
+    radius = NumericProperty(dp(14))
+
+    def __init__(self, **kwargs):
+        kwargs.setdefault("background_normal", "")
+        kwargs.setdefault("background_active", "")
+        kwargs.setdefault("background_disabled_normal", "")
+        kwargs.setdefault("background_color", (0, 0, 0, 0))
+        kwargs.setdefault("foreground_color", TEXT)
+        kwargs.setdefault("cursor_color", ACCENT)
+        kwargs.setdefault("hint_text_color", FAINT)
+        kwargs.setdefault("selection_color", (0.294, 0.259, 0.898, 0.3))
+        kwargs.setdefault("padding", [dp(14), dp(14), dp(14), dp(14)])
+        kwargs.setdefault("font_size", FONT_SIZE)
+        super().__init__(**kwargs)
+        with self.canvas.before:
+            self._fill = Color(*SURFACE)
+            self._rect = RoundedRectangle(radius=[self.radius])
+            self._outline = Color(*BORDER)
+            self._line = Line(width=1)
+        self.bind(pos=self._redraw, size=self._redraw, radius=self._redraw,
+                  focus=self._refocus)
+        self._redraw()
+        self._refocus()
+
+    def _redraw(self, *_args):
+        self._rect.pos = self.pos
+        self._rect.size = self.size
+        self._rect.radius = [self.radius]
+        self._line.rounded_rectangle = (
+            self.x, self.y, self.width, self.height, self.radius)
+
+    def _refocus(self, *_args):
+        self._outline.rgba = ACCENT if self.focus else BORDER
+
+
+class RoundedSpinner(Spinner):
+    """A spinner drawn like a quiet button, so it fits the cards."""
+
+    radius = NumericProperty(dp(14))
+
+    def __init__(self, **kwargs):
+        kwargs.setdefault("background_normal", "")
+        kwargs.setdefault("background_down", "")
+        kwargs.setdefault("background_color", (0, 0, 0, 0))
+        kwargs.setdefault("color", TEXT)
+        super().__init__(**kwargs)
+        with self.canvas.before:
+            self._fill = Color(*(QUIET if self.state != "down" else QUIET_DOWN))
+            self._rect = RoundedRectangle(radius=[self.radius])
+        self.bind(pos=self._redraw, size=self._redraw, radius=self._redraw,
+                  state=self._repaint)
+        self._redraw()
+        self._repaint()
+
+    def _redraw(self, *_args):
+        self._rect.pos = self.pos
+        self._rect.size = self.size
+        self._rect.radius = [self.radius]
+
+    def _repaint(self, *_args):
+        self._fill.rgba = QUIET_DOWN if self.state == "down" else QUIET
+
+
 class TodoApp(App):
     """Thin screen code. All task rules live in todo_logic.TodoLists."""
 
@@ -61,84 +241,106 @@ class TodoApp(App):
         self.editing_id = None
         self._syncing = False  # True while we set spinner values ourself
 
-        root = BoxLayout(orientation="vertical", padding=dp(12), spacing=dp(8))
+        Window.clearcolor = BACKGROUND
 
+        root = BoxLayout(orientation="vertical", padding=dp(14), spacing=dp(10))
+
+        # Title, with the number of open activities as a small subtitle.
+        header = BoxLayout(orientation="vertical", size_hint_y=None,
+                           height=dp(58), spacing=dp(2))
         title = Label(
-            text="Todo Lists", font_size=28, size_hint_y=None, height=dp(42),
+            text="Todo Lists", font_size=sp(28), bold=True, color=TEXT,
+            halign="left", valign="middle", size_hint_y=None, height=dp(40),
         )
-        root.add_widget(title)
+        title.bind(width=lambda inst, w: setattr(inst, "text_size", (w, None)))
+        header.add_widget(title)
+        self.subtitle = Label(
+            text="", font_size=sp(14), color=MUTED,
+            halign="left", valign="middle", size_hint_y=None, height=dp(16),
+        )
+        self.subtitle.bind(width=lambda inst, w: setattr(inst, "text_size", (w, None)))
+        header.add_widget(self.subtitle)
+        root.add_widget(header)
 
-        # List bar: choose a list, or make / rename / delete one.
-        list_bar = BoxLayout(orientation="horizontal", spacing=dp(6),
-                             size_hint_y=None, height=BUTTON_HEIGHT)
-        self.list_spinner = Spinner(
-            text="", font_size=17, size_hint_x=1,
+        # List card: choose a list, or make / rename / delete one.
+        list_card = Card(orientation="vertical", padding=dp(10), spacing=dp(8),
+                         size_hint_y=None, height=dp(120))
+        self.list_spinner = RoundedSpinner(
+            text="", font_size=sp(17), size_hint_y=None, height=dp(48),
         )
         self.list_spinner.bind(text=self._on_list_chosen)
-        list_bar.add_widget(self.list_spinner)
+        list_card.add_widget(self.list_spinner)
+
+        list_actions = BoxLayout(orientation="horizontal", spacing=dp(8),
+                                 size_hint_y=None, height=dp(44))
         for label, action in (
-            ("New", self.ask_new_list),
+            ("New list", self.ask_new_list),
             ("Rename", self.ask_rename_list),
             ("Delete list", self.ask_delete_list),
         ):
-            button = Button(text=label, font_size=16, size_hint_x=None, width=dp(96))
+            button = quiet_button(label, font_size=sp(14), radius=dp(12))
             button.bind(on_press=partial(lambda _b, fn=action: fn()))
-            list_bar.add_widget(button)
-        root.add_widget(list_bar)
+            list_actions.add_widget(button)
+        list_card.add_widget(list_actions)
+        root.add_widget(list_card)
 
-        # One new activity: text box and category box, then Add.
-        inputs = BoxLayout(orientation="vertical", spacing=dp(6))
+        # Add card: one new activity, with an optional category.
+        add_card = Card(orientation="vertical", padding=dp(10), spacing=dp(8),
+                        size_hint_y=None, height=dp(122))
         top_row = BoxLayout(orientation="horizontal", spacing=dp(8),
                             size_hint_y=None, height=INPUT_HEIGHT)
-        self.text_input = TextInput(
-            hint_text="What do you need to do?", multiline=False,
-            font_size=FONT_SIZE, size_hint_x=1,
+        self.text_input = RoundedInput(
+            hint_text="What do you need to do?", multiline=False, size_hint_x=1,
         )
         self.text_input.bind(on_text_validate=lambda *_a: self.add_task())
         top_row.add_widget(self.text_input)
-        add_button = Button(
-            text="Add", font_size=FONT_SIZE, size_hint_x=None, width=dp(92),
+        add_button = primary_button(
+            "Add", font_size=sp(18), bold=True,
+            size_hint_x=None, width=dp(86), radius=dp(14),
         )
         add_button.bind(on_press=lambda *_a: self.add_task())
         top_row.add_widget(add_button)
-        inputs.add_widget(top_row)
+        add_card.add_widget(top_row)
 
-        self.category_input = TextInput(
-            hint_text="Category (optional)", multiline=False, font_size=18,
-            size_hint_y=None, height=dp(48),
+        self.category_input = RoundedInput(
+            hint_text="Category (optional)", multiline=False, font_size=sp(16),
+            size_hint_y=None, height=dp(44), padding=[dp(14), dp(11), dp(14), dp(11)],
         )
         self.category_input.bind(on_text_validate=lambda *_a: self.add_task())
-        inputs.add_widget(self.category_input)
-        root.add_widget(inputs)
+        add_card.add_widget(self.category_input)
+        root.add_widget(add_card)
 
         # Toolbar: counts, category filter, clear completed.
-        toolbar = BoxLayout(orientation="horizontal", spacing=dp(6),
+        toolbar = BoxLayout(orientation="horizontal", spacing=dp(8),
                             size_hint_y=None, height=dp(48))
         self.status_label = Label(
-            text="", font_size=15, halign="left", valign="middle",
-            size_hint_x=1,
+            text="", font_size=sp(14), halign="left", valign="middle",
+            color=MUTED, size_hint_x=1,
         )
         self.status_label.bind(width=lambda inst, w: setattr(inst, "text_size", (w, inst.height)))
         toolbar.add_widget(self.status_label)
 
-        self.filter_spinner = Spinner(
-            text=ALL_CATEGORIES, font_size=15, size_hint_x=None, width=dp(150),
+        self.filter_spinner = RoundedSpinner(
+            text=ALL_CATEGORIES, font_size=sp(13), size_hint_x=None,
+            width=dp(150), radius=dp(12),
         )
         self.filter_spinner.bind(text=self._on_filter_chosen)
         toolbar.add_widget(self.filter_spinner)
 
-        self.clear_button = Button(
-            text="Clear done", font_size=15, size_hint_x=None, width=dp(112),
+        self.clear_button = quiet_button(
+            "Clear done", font_size=sp(13), size_hint_x=None,
+            width=dp(104), radius=dp(12),
         )
         self.clear_button.bind(on_press=lambda *_a: self.ask_clear_completed())
         toolbar.add_widget(self.clear_button)
         root.add_widget(toolbar)
 
-        # Scrollable list. The user scrolls with a finger.
+        # Scrollable list of activity cards. The user scrolls with a finger.
         self.task_list = GridLayout(cols=1, spacing=dp(8),
-                                    size_hint_y=None, padding=(0, dp(4)))
+                                    size_hint_y=None, padding=(0, dp(2)))
         self.task_list.bind(minimum_height=self.task_list.setter("height"))
-        scroll = ScrollView(size_hint=(1, 1))
+        scroll = ScrollView(size_hint=(1, 1), bar_width=dp(3),
+                            bar_color=(0.75, 0.78, 0.84, 1))
         scroll.add_widget(self.task_list)
         root.add_widget(scroll)
 
@@ -237,16 +439,16 @@ class TodoApp(App):
         )
 
     def _ask_text(self, title, prompt, initial, on_save):
-        box = BoxLayout(orientation="vertical", padding=dp(12), spacing=dp(10))
-        box.add_widget(Label(text=prompt, font_size=18,
-                             size_hint_y=None, height=dp(36), halign="left"))
-        text_input = TextInput(
-            text=initial, multiline=False, font_size=FONT_SIZE,
-            size_hint_y=None, height=INPUT_HEIGHT,
+        box = BoxLayout(orientation="vertical", padding=dp(14), spacing=dp(12))
+        box.add_widget(Label(text=prompt, font_size=sp(16), color=TEXT,
+                             size_hint_y=None, height=dp(30), halign="left",
+                             text_size=(None, None)))
+        text_input = RoundedInput(
+            text=initial, multiline=False, size_hint_y=None, height=INPUT_HEIGHT,
         )
         box.add_widget(text_input)
         row = self._button_row()
-        popup = Popup(title=title, content=box, size_hint=(0.92, None), height=dp(230))
+        popup = self._make_popup(title, box, dp(230))
         done = {"saved": False}
 
         def save(*_args):
@@ -261,25 +463,40 @@ class TodoApp(App):
         popup.open()
 
     def _ask_confirm(self, title, message, confirm_text, on_confirm):
-        box = BoxLayout(orientation="vertical", padding=dp(12), spacing=dp(10))
-        box.add_widget(Label(text=message, font_size=18, halign="left",
-                             valign="middle", size_hint=(1, 1)))
+        box = BoxLayout(orientation="vertical", padding=dp(14), spacing=dp(12))
+        box.add_widget(Label(text=message, font_size=sp(16), color=TEXT,
+                             halign="left", valign="middle", size_hint=(1, 1)))
         row = self._button_row(confirm_text)
-        popup = Popup(title=title, content=box, size_hint=(0.92, None), height=dp(210))
+        popup = self._make_popup(title, box, dp(210))
         row.children[1].bind(
             on_press=lambda *_a: (on_confirm(), popup.dismiss()))
         row.children[0].bind(on_press=lambda *_a: popup.dismiss())  # Cancel
         popup.open()
 
     def _show_message(self, title, message):
-        box = BoxLayout(orientation="vertical", padding=dp(12), spacing=dp(10))
-        box.add_widget(Label(text=message, font_size=18, halign="left",
-                             valign="middle", size_hint=(1, 1)))
+        box = BoxLayout(orientation="vertical", padding=dp(14), spacing=dp(12))
+        box.add_widget(Label(text=message, font_size=sp(16), color=TEXT,
+                             halign="left", valign="middle", size_hint=(1, 1)))
         row = self._button_row("OK")
-        popup = Popup(title=title, content=box, size_hint=(0.92, None), height=dp(190))
+        popup = self._make_popup(title, box, dp(190))
         # Only one button here, so it is the first (and only) child.
         row.children[0].bind(on_press=lambda *_a: popup.dismiss())
         popup.open()
+
+    def _make_popup(self, title, content, height):
+        """A popup that matches the cards: white, rounded, dark title."""
+        popup = Popup(title=title, content=content, size_hint=(0.92, None),
+                      height=height, title_size=sp(18), title_color=TEXT,
+                      title_align="left", separator_color=ACCENT,
+                      background_color=(0, 0, 0, 0))
+        with popup.canvas.before:
+            Color(*SURFACE)
+            bg = RoundedRectangle(radius=[dp(18)])
+        popup.bind(pos=lambda inst, pos: setattr(bg, "pos", pos),
+                   size=lambda inst, size: setattr(bg, "size", size))
+        bg.pos = popup.pos
+        bg.size = popup.size
+        return popup
 
     def _button_row(self, save_text="Save"):
         """Cancel on the left, the main button on the right. Tall buttons."""
@@ -287,8 +504,8 @@ class TodoApp(App):
                         size_hint_y=None, height=BUTTON_HEIGHT)
         # Children come back in reverse order in Kivy, so add Save first
         # to keep children[0] = Cancel and children[1] = Save/confirm.
-        save_button = Button(text=save_text, font_size=18)
-        cancel_button = Button(text="Cancel", font_size=18)
+        save_button = primary_button(save_text, font_size=sp(16), radius=dp(12))
+        cancel_button = quiet_button("Cancel", font_size=sp(16), radius=dp(12))
         row.add_widget(save_button)
         row.add_widget(cancel_button)
         return row
@@ -338,9 +555,10 @@ class TodoApp(App):
 
         counts = self.store.counts()
         word = "activity" if counts["total"] == 1 else "activities"
-        self.status_label.text = (
-            f"{counts['remaining']} left to do, {counts['total']} {word}"
+        self.subtitle.text = (
+            f"{counts['remaining']} left to do  ·  {counts['total']} {word}"
         )
+        self.status_label.text = f"{counts['done']} of {counts['total']} done"
         self.clear_button.disabled = counts["done"] == 0
 
         self.task_list.clear_widgets()
@@ -350,11 +568,13 @@ class TodoApp(App):
                 message = "No activities yet.\nType one above and press Add."
             else:
                 message = "No activities match this filter."
-            self.task_list.add_widget(Label(
-                text=message, font_size=FONT_SIZE, halign="center",
-                valign="middle", size_hint_y=None, height=ROW_HEIGHT * 2,
-                color=(0.55, 0.55, 0.55, 1),
+            empty = Card(size_hint_y=None, height=dp(140), padding=dp(16),
+                         fill=(1, 1, 1, 1), outline=BORDER, radius=dp(16))
+            empty.add_widget(Label(
+                text=message, font_size=sp(16), halign="center",
+                valign="middle", color=FAINT,
             ))
+            self.task_list.add_widget(empty)
             return
         for task in visible:
             self.task_list.add_widget(self._make_row(task))
@@ -363,11 +583,14 @@ class TodoApp(App):
         if self.editing_id == task["id"]:
             return self._make_edit_row(task)
 
-        row = BoxLayout(orientation="horizontal", spacing=dp(6),
-                        size_hint_y=None, height=ROW_HEIGHT)
+        row = Card(orientation="horizontal", spacing=dp(8),
+                   size_hint_y=None, height=ROW_HEIGHT, padding=[dp(10), dp(8)],
+                   radius=dp(16),
+                   fill=(0.988, 0.988, 0.996, 1) if task["done"] else SURFACE)
 
-        # A big checkbox. Tick it to cross the task out.
-        checkbox = CheckBox(active=task["done"], size_hint_x=None, width=dp(52))
+        # A big checkbox. Tick it to cross the activity out.
+        checkbox = CheckBox(active=task["done"], size_hint_x=None,
+                            width=dp(48), color=ACCENT)
         checkbox.bind(active=partial(self._on_check_changed, task["id"]))
         row.add_widget(checkbox)
 
@@ -377,26 +600,26 @@ class TodoApp(App):
             text = f"[s]{text}[/s]"
         if task["category"]:
             text += (
-                f"\n[color=#999999][size=15]"
+                f"\n[color=#8C93A3][size=13]"
                 f"{escape_markup(task['category'])}[/size][/color]"
             )
         label = Label(
-            text=text, markup=True, font_size=FONT_SIZE,
+            text=text, markup=True, font_size=sp(18),
             halign="left", valign="middle", size_hint=(1, 1),
-            color=(0.6, 0.6, 0.6, 1) if task["done"] else (1, 1, 1, 1),
+            color=MUTED if task["done"] else TEXT,
         )
         # Keep the text inside the label width, so it wraps on a phone.
         label.bind(width=lambda inst, w: setattr(inst, "text_size", (w, inst.height)))
         row.add_widget(label)
 
-        edit_button = Button(text="Edit", font_size=17,
-                             size_hint_x=None, width=dp(68))
+        edit_button = quiet_button("Edit", font_size=sp(13),
+                                  size_hint_x=None, width=dp(58), radius=dp(11))
         edit_button.bind(on_press=partial(
             lambda _b, tid=task["id"]: self.start_edit(tid)))
         row.add_widget(edit_button)
 
-        delete_button = Button(text="Delete", font_size=17,
-                               size_hint_x=None, width=dp(88))
+        delete_button = quiet_button("Delete", font_size=sp(13),
+                                     size_hint_x=None, width=dp(70), radius=dp(11))
         delete_button.bind(on_press=partial(
             lambda _b, tid=task["id"]: self.delete_task(tid)))
         row.add_widget(delete_button)
@@ -405,29 +628,30 @@ class TodoApp(App):
         return row
 
     def _make_edit_row(self, task):
-        row = BoxLayout(orientation="horizontal", spacing=dp(6),
-                        size_hint_y=None, height=ROW_HEIGHT)
+        row = Card(orientation="horizontal", spacing=dp(8),
+                   size_hint_y=None, height=ROW_HEIGHT, padding=[dp(10), dp(8)],
+                   radius=dp(16), outline=ACCENT)
 
         checkbox = CheckBox(active=task["done"], size_hint_x=None,
-                            width=dp(52), disabled=True)
+                            width=dp(48), color=ACCENT, disabled=True)
         row.add_widget(checkbox)
 
-        edit_input = TextInput(
-            text=task["text"], multiline=False, font_size=FONT_SIZE,
-            size_hint_x=1,
+        edit_input = RoundedInput(
+            text=task["text"], multiline=False, font_size=sp(18),
+            size_hint_x=1, height=INPUT_HEIGHT, padding=[dp(12), dp(14), dp(12), dp(14)],
         )
         edit_input.bind(on_text_validate=partial(
             lambda _i, tid=task["id"], inp=edit_input: self.save_edit(tid, inp.text)))
         row.add_widget(edit_input)
 
-        save_button = Button(text="Save", font_size=17,
-                             size_hint_x=None, width=dp(80))
+        save_button = primary_button("Save", font_size=sp(13),
+                                     size_hint_x=None, width=dp(64), radius=dp(11))
         save_button.bind(on_press=partial(
             lambda _b, tid=task["id"], inp=edit_input: self.save_edit(tid, inp.text)))
         row.add_widget(save_button)
 
-        cancel_button = Button(text="Cancel", font_size=17,
-                               size_hint_x=None, width=dp(88))
+        cancel_button = quiet_button("Cancel", font_size=sp(13),
+                                     size_hint_x=None, width=dp(72), radius=dp(11))
         cancel_button.bind(on_press=lambda *_a: self.cancel_edit())
         row.add_widget(cancel_button)
 
